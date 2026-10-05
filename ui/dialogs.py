@@ -1,134 +1,141 @@
 import os
 import time
 import psutil
-import customtkinter as ctk
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QComboBox, QFrame, QScrollArea, QWidget
+)
+
 from core.models import RoutineItem
+from core.tracker import ProcessWindowTracker
 from core.utils import get_running_windows_processes
 
-class RoutineAddDialog(ctk.CTkToplevel):
-    """루틴 추가 및 설정을 위한 GUI 다이얼로그 창"""
-    def __init__(self, parent, on_save_callback=None):
+
+class RoutineAddDialog(QDialog):
+    """PySide6 기반 스마트 루틴 추가 다이얼로그"""
+    def __init__(self, parent=None, on_save_callback=None):
         super().__init__(parent)
-        self.parent = parent
         self.on_save_callback = on_save_callback
+        self.tracker = ProcessWindowTracker()
         self.picking = False
+        self.pick_countdown = 0
 
-        self.title("➕ 새 루틴 추가")
-        self.geometry("440x600")
-        self.resizable(False, False)
-        self.attributes("-topmost", True)
-        self.grab_set()
+        self.setWindowTitle("새 루틴 추가")
+        self.setFixedSize(450, 600)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
 
-        self._create_widgets()
+        self.pick_timer = QTimer(self)
+        self.pick_timer.setInterval(200)
+        self.pick_timer.timeout.connect(self._check_pick_step)
 
-    def _create_widgets(self):
-        lbl_title = ctk.CTkLabel(
-            self, 
-            text="새 추적 루틴 추가", 
-            font=ctk.CTkFont(family="Malgun Gothic", size=16, weight="bold")
-        )
-        lbl_title.pack(anchor="w", padx=20, pady=(16, 5))
+        self._init_ui()
 
-        detect_frame = ctk.CTkFrame(self, fg_color="#1E293B", corner_radius=8)
-        detect_frame.pack(fill="x", padx=20, pady=(5, 10))
+    def _init_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(22, 22, 22, 22)
+        main_layout.setSpacing(10)
 
-        lbl_detect_info = ctk.CTkLabel(
-            detect_frame,
-            text="👇 실행 중인 프로그램을 클릭하거나 자동 감지를 누르세요",
-            font=ctk.CTkFont(family="Malgun Gothic", size=11),
-            text_color="#94A3B8"
-        )
-        lbl_detect_info.pack(padx=12, pady=(8, 4))
+        title_lbl = QLabel("추적 루틴 신규 등록")
+        title_lbl.setObjectName("HeaderTitle")
+        main_layout.addWidget(title_lbl)
+
+        # 스마트 감지 회색 카드 (DetectCard)
+        detect_card = QFrame()
+        detect_card.setObjectName("DetectCard")
+        detect_layout = QVBoxLayout(detect_card)
+        detect_layout.setContentsMargins(14, 12, 14, 12)
+        detect_layout.setSpacing(8)
+
+        info_lbl = QLabel("실행 중인 프로그램을 선택하거나 감지 버튼을 누르세요.")
+        info_lbl.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        detect_layout.addWidget(info_lbl)
 
         running_apps = get_running_windows_processes()
         if running_apps:
-            apps_scroll = ctk.CTkScrollableFrame(detect_frame, height=75, fg_color="transparent")
-            apps_scroll.pack(fill="x", padx=8, pady=(0, 6))
+            scroll_area = QScrollArea()
+            scroll_area.setFixedHeight(100)
+            scroll_area.setWidgetResizable(True)
+            scroll_content = QWidget()
+            scroll_layout = QVBoxLayout(scroll_content)
+            scroll_layout.setContentsMargins(2, 2, 2, 2)
+            scroll_layout.setSpacing(6)
 
             for app_info in running_apps:
                 proc = app_info["name"]
                 t_title = app_info["title"]
-                btn_app = ctk.CTkButton(
-                    apps_scroll,
-                    text=f"📱 {proc} ({t_title})",
-                    anchor="w",
-                    height=24,
-                    fg_color="#334155",
-                    hover_color="#475569",
-                    font=ctk.CTkFont(family="Malgun Gothic", size=10),
-                    command=lambda p=proc: self._select_app_directly(p)
-                )
-                btn_app.pack(fill="x", pady=2)
+                btn = QPushButton(f"{proc}  ({t_title})")
+                btn.setObjectName("AppSelectButton")
+                btn.clicked.connect(lambda _, p=proc: self._select_app_directly(p))
+                scroll_layout.addWidget(btn)
 
-        self.btn_pick_app = ctk.CTkButton(
-            detect_frame,
-            text="🎯 화면의 원하는 앱 창 클릭하여 자동 감지",
-            fg_color="#8B5CF6",
-            hover_color="#7C3AED",
-            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
-            command=self._start_pick_app
-        )
-        self.btn_pick_app.pack(fill="x", padx=12, pady=(4, 8))
+            scroll_area.setWidget(scroll_content)
+            detect_layout.addWidget(scroll_area)
 
-        lbl_name = ctk.CTkLabel(self, text="목표 이름", font=ctk.CTkFont(family="Malgun Gothic", size=12))
-        lbl_name.pack(anchor="w", padx=20, pady=(5, 2))
-        self.entry_name = ctk.CTkEntry(self, placeholder_text="예: Code.exe", font=ctk.CTkFont(family="Malgun Gothic", size=13))
-        self.entry_name.pack(fill="x", padx=20, pady=(0, 10))
+        self.btn_pick = QPushButton("화면의 원하는 앱 창 클릭하여 감지")
+        self.btn_pick.setObjectName("PickButton")
+        self.btn_pick.setFixedHeight(34)
+        self.btn_pick.clicked.connect(self._start_pick_app)
+        detect_layout.addWidget(self.btn_pick)
 
-        lbl_target = ctk.CTkLabel(self, text="대상 프로세스 파일명 (.exe)", font=ctk.CTkFont(family="Malgun Gothic", size=12))
-        lbl_target.pack(anchor="w", padx=20, pady=(5, 2))
-        
-        self.entry_target = ctk.CTkEntry(self, placeholder_text="예: Code.exe", font=ctk.CTkFont(family="Consolas", size=13))
-        self.entry_target.pack(fill="x", padx=20, pady=(0, 10))
+        main_layout.addWidget(detect_card)
 
-        lbl_type = ctk.CTkLabel(self, text="루틴 유형", font=ctk.CTkFont(family="Malgun Gothic", size=12))
-        lbl_type.pack(anchor="w", padx=20, pady=(5, 2))
-        self.option_type = ctk.CTkOptionMenu(
-            self, 
-            values=["목표 달성 (TARGET)", "시간 제한 (LIMIT)"],
-            font=ctk.CTkFont(family="Malgun Gothic", size=12)
-        )
-        self.option_type.pack(fill="x", padx=20, pady=(0, 10))
+        # 목표 이름
+        main_layout.addWidget(QLabel("목표 이름"))
+        self.entry_name = QLineEdit()
+        self.entry_name.setPlaceholderText("예: Code.exe")
+        main_layout.addWidget(self.entry_name)
 
-        lbl_goal = ctk.CTkLabel(self, text="목표 시간 (분 단위)", font=ctk.CTkFont(family="Malgun Gothic", size=12))
-        lbl_goal.pack(anchor="w", padx=20, pady=(5, 2))
-        self.entry_goal = ctk.CTkEntry(self, placeholder_text="60", font=ctk.CTkFont(family="Malgun Gothic", size=13))
-        self.entry_goal.insert(0, "60")
-        self.entry_goal.pack(fill="x", padx=20, pady=(0, 15))
+        # 대상 프로세스
+        main_layout.addWidget(QLabel("대상 프로세스 파일명 (.exe)"))
+        self.entry_target = QLineEdit()
+        self.entry_target.setPlaceholderText("예: Code.exe")
+        main_layout.addWidget(self.entry_target)
 
-        btn_save = ctk.CTkButton(
-            self, 
-            text="저장하기", 
-            command=self._save_routine,
-            fg_color="#2563EB",
-            hover_color="#1D4ED8",
-            font=ctk.CTkFont(family="Malgun Gothic", size=13, weight="bold")
-        )
-        btn_save.pack(fill="x", padx=20, pady=(0, 10))
+        # 루틴 유형
+        main_layout.addWidget(QLabel("루틴 유형"))
+        self.combo_type = QComboBox()
+        self.combo_type.addItems(["목표 달성 (TARGET)", "시간 제한 (LIMIT)"])
+        main_layout.addWidget(self.combo_type)
 
-        self.lbl_status = ctk.CTkLabel(self, text="", font=ctk.CTkFont(family="Malgun Gothic", size=11))
-        self.lbl_status.pack()
+        # 목표 시간
+        main_layout.addWidget(QLabel("목표 시간 (분 단위)"))
+        self.entry_goal = QLineEdit("60")
+        main_layout.addWidget(self.entry_goal)
+
+        # 저장 버튼 및 상태 안내
+        self.btn_save = QPushButton("저장하기")
+        self.btn_save.setObjectName("PrimaryButton")
+        self.btn_save.setFixedHeight(36)
+        self.btn_save.clicked.connect(self._save_routine)
+        main_layout.addWidget(self.btn_save)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setAlignment(Qt.AlignCenter)
+        self.lbl_status.setStyleSheet("font-size: 11px;")
+        main_layout.addWidget(self.lbl_status)
 
     def _select_app_directly(self, process_name: str):
-        self.entry_target.delete(0, "end")
-        self.entry_target.insert(0, process_name)
-        
-        self.entry_name.delete(0, "end")
-        self.entry_name.insert(0, process_name)
-        
-        self.lbl_status.configure(text=f"'{process_name}'이(가) 선택되었습니다!", text_color="#10B981")
+        self.entry_target.setText(process_name)
+        self.entry_name.setText(process_name)
+        self.lbl_status.setText(f"'{process_name}'이(가) 선택되었습니다.")
+        self.lbl_status.setStyleSheet("color: #10B981;")
 
     def _start_pick_app(self):
         self.picking = True
-        self.btn_pick_app.configure(text="⏳ 3초 내에 원하는 앱 창을 클릭하세요!", fg_color="#F59E0B")
-        self.lbl_status.configure(text="다른 창을 클릭하여 활성화해 주세요...", text_color="#60A5FA")
-        self._check_pick_loop(countdown=15)
+        self.pick_countdown = 15
+        self.btn_pick.setText("3초 내에 원하는 앱 창을 클릭하세요...")
+        self.btn_pick.setStyleSheet("background-color: #F59E0B; color: #FFFFFF;")
+        self.lbl_status.setText("다른 창을 클릭하여 활성화해 주세요.")
+        self.lbl_status.setStyleSheet("color: #60A5FA;")
+        self.pick_timer.start()
 
-    def _check_pick_loop(self, countdown: int):
+    def _check_pick_step(self):
         if not self.picking:
+            self.pick_timer.stop()
             return
 
-        info = self.parent.tracker.get_active_window_info()
+        info = self.tracker.get_active_window_info()
         proc_name = info.get("process_name", "")
 
         my_pid = os.getpid()
@@ -141,39 +148,42 @@ class RoutineAddDialog(ctk.CTkToplevel):
 
         if proc_name and not is_self and proc_name.lower() not in ["python.exe", "pythonw.exe"]:
             self.picking = False
-            self.entry_target.delete(0, "end")
-            self.entry_target.insert(0, proc_name)
-            
-            self.entry_name.delete(0, "end")
-            self.entry_name.insert(0, proc_name)
+            self.pick_timer.stop()
+            self.entry_target.setText(proc_name)
+            self.entry_name.setText(proc_name)
 
-            self.btn_pick_app.configure(text=f"✓ 감지됨: {proc_name}", fg_color="#10B981")
-            self.lbl_status.configure(text=f"'{proc_name}' 프로그램이 선택되었습니다!", text_color="#10B981")
+            self.btn_pick.setText(f"감지됨: {proc_name}")
+            self.btn_pick.setStyleSheet("background-color: #10B981; color: #FFFFFF;")
+            self.lbl_status.setText(f"'{proc_name}' 프로그램이 선택되었습니다.")
+            self.lbl_status.setStyleSheet("color: #10B981;")
             return
 
-        if countdown <= 0:
+        self.pick_countdown -= 1
+        if self.pick_countdown <= 0:
             self.picking = False
-            self.btn_pick_app.configure(text="🎯 화면의 원하는 앱 창 클릭하여 자동 감지", fg_color="#8B5CF6")
-            self.lbl_status.configure(text="감지 시간이 초과되었습니다. 다시 시도해 주세요.", text_color="#EF4444")
-            return
-
-        self.after(200, lambda: self._check_pick_loop(countdown - 1))
+            self.pick_timer.stop()
+            self.btn_pick.setText("화면의 원하는 앱 창 클릭하여 감지")
+            self.btn_pick.setStyleSheet("")
+            self.lbl_status.setText("감지 시간이 초과되었습니다. 다시 시도해 주세요.")
+            self.lbl_status.setStyleSheet("color: #EF4444;")
 
     def _save_routine(self):
-        name = self.entry_name.get().strip()
-        target = self.entry_target.get().strip()
-        type_str = "TARGET" if "목표 달성" in self.option_type.get() else "LIMIT"
-        goal_mins_str = self.entry_goal.get().strip()
+        name = self.entry_name.text().strip()
+        target = self.entry_target.text().strip()
+        type_str = "TARGET" if "목표 달성" in self.combo_type.currentText() else "LIMIT"
+        goal_mins_str = self.entry_goal.text().strip()
 
         if not name or not target:
-            self.lbl_status.configure(text="목표 이름과 대상 프로세스를 입력해 주세요.", text_color="#EF4444")
+            self.lbl_status.setText("목표 이름과 대상 프로세스를 입력해 주세요.")
+            self.lbl_status.setStyleSheet("color: #EF4444;")
             return
         try:
             goal_mins = int(goal_mins_str)
             if goal_mins <= 0:
                 raise ValueError
         except ValueError:
-            self.lbl_status.configure(text="목표 시간은 양의 정수(분)이어야 합니다.", text_color="#EF4444")
+            self.lbl_status.setText("목표 시간은 양의 정수(분)이어야 합니다.")
+            self.lbl_status.setStyleSheet("color: #EF4444;")
             return
 
         new_item = RoutineItem(
@@ -188,4 +198,4 @@ class RoutineAddDialog(ctk.CTkToplevel):
         if self.on_save_callback:
             self.on_save_callback(new_item)
 
-        self.destroy()
+        self.accept()

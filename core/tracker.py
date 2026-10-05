@@ -2,6 +2,8 @@ import sys
 import ctypes
 from typing import Dict, Any
 
+from PySide6.QtCore import QThread, Signal
+
 if sys.platform == "win32":
     import win32gui
     import win32process
@@ -64,3 +66,24 @@ class ProcessWindowTracker(BaseTrackerProvider):
                 "title": f"Error: {str(e)}",
                 "idle_seconds": idle_secs
             }
+
+
+class TrackerWorkerThread(QThread):
+    """PySide6 메인 루프를 위한 비동기 모니터링 QThread 백그라운드 작업자"""
+    window_info_updated = Signal(dict)
+
+    def __init__(self, interval_ms: int = 1000, parent=None):
+        super().__init__(parent)
+        self.interval_ms = interval_ms
+        self.tracker = ProcessWindowTracker()
+        self._running = True
+
+    def run(self):
+        while self._running:
+            info = self.tracker.get_active_window_info()
+            self.window_info_updated.emit(info)
+            self.msleep(self.interval_ms)
+
+    def stop(self):
+        self._running = False
+        self.wait()

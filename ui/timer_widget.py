@@ -1,150 +1,171 @@
-import customtkinter as ctk
 from typing import List, Optional
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+    QPushButton, QProgressBar, QFrame, QScrollArea
+)
+
 from core.models import RoutineItem
 from core.config import ConfigManager
-from core.tracker import ProcessWindowTracker
+from core.tracker import TrackerWorkerThread
 from core.utils import format_time
+from ui.styles import DARK_QSS
 from ui.dialogs import RoutineAddDialog
 
-ctk.set_appearance_mode("Dark")
-ctk.set_default_color_theme("blue")
 
-
-class MicroRoutineApp(ctk.CTk):
+class MicroRoutineApp(QWidget):
+    """PySide6 기반 슬림 타이머 모드 메인 위젯"""
     def __init__(self):
         super().__init__()
 
-        self.title("⏱️ 타이머 모드")
-        
+        self.setWindowTitle("타이머 모드")
+        self.setFixedSize(380, 110)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
+        self.setStyleSheet(DARK_QSS)
+
         self.is_expanded = False
-        self.geometry("380x110")
-        self.resizable(True, True)
-
-        # 항시 상단 표시 (Always-on-Top)
-        self.attributes("-topmost", True)
-
         self.config_manager = ConfigManager("config.json")
         self.routines: List[RoutineItem] = self.config_manager.load_routines()
-        self.tracker = ProcessWindowTracker()
         self.current_routine_id: Optional[int] = self.routines[0].id if self.routines else None
 
-        self._create_widgets()
-        self.after(1000, self._update_loop)
+        self._init_ui()
 
-    def _create_widgets(self):
-        # 1. 상단 타이머 모드 카드
-        self.mini_card = ctk.CTkFrame(self, fg_color="#1E293B", corner_radius=0)
-        self.mini_card.pack(fill="x", expand=False, padx=0, pady=0)
+        self.worker = TrackerWorkerThread(interval_ms=1000, parent=self)
+        self.worker.window_info_updated.connect(self._on_window_info_updated)
+        self.worker.start()
 
-        # 헤더 바
-        mini_header = ctk.CTkFrame(self.mini_card, fg_color="transparent")
-        mini_header.pack(fill="x", padx=12, pady=(6, 0))
+    def _init_ui(self):
+        self.main_layout = QVBoxLayout(self)
+        self.main_layout.setContentsMargins(0, 0, 0, 0)
+        self.main_layout.setSpacing(0)
 
-        self.option_routines = ctk.CTkOptionMenu(
-            mini_header,
-            values=["루틴 없음"],
-            width=165,
-            height=26,
-            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
-            command=self._on_routine_selected
-        )
-        self.option_routines.pack(side="left")
+        # 1. 상단 미니 타이머 카드
+        self.mini_card = QFrame()
+        self.mini_card.setObjectName("MiniCard")
+        mini_layout = QVBoxLayout(self.mini_card)
+        mini_layout.setContentsMargins(12, 6, 12, 6)
+        mini_layout.setSpacing(2)
 
-        self.btn_toggle_expand = ctk.CTkButton(
-            mini_header,
-            text="⚙️ 관리/추가",
-            width=70,
-            height=24,
-            fg_color="#334155",
-            hover_color="#475569",
-            font=ctk.CTkFont(family="Malgun Gothic", size=11),
-            command=self._toggle_expand
-        )
-        self.btn_toggle_expand.pack(side="right")
+        # 1) 헤더 바 (넓게 확보된 드롭다운 & TARGET/LIMIT 뱃지 & 관리/추가 버튼)
+        header_layout = QHBoxLayout()
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(6)
 
-        self.lbl_badge = ctk.CTkLabel(
-            mini_header,
-            text=" TARGET ",
-            fg_color="#3B82F6",
-            corner_radius=4,
-            font=ctk.CTkFont(family="Malgun Gothic", size=10, weight="bold")
-        )
-        self.lbl_badge.pack(side="right", padx=(0, 6))
+        self.combo_routines = QComboBox()
+        self.combo_routines.setFixedWidth(200)  # 초기화 버튼 이동으로 너비 여유 확보
+        self.combo_routines.currentTextChanged.connect(self._on_routine_selected)
+        header_layout.addWidget(self.combo_routines)
 
-        # 디지털 타이머 디스플레이
-        self.lbl_timer_display = ctk.CTkLabel(
-            self.mini_card,
-            text="00:00 / 00:00",
-            font=ctk.CTkFont(family="Consolas", size=26, weight="bold"),
-            text_color="#60A5FA"
-        )
-        self.lbl_timer_display.pack(pady=(1, 0))
+        header_layout.addStretch()
 
-        # 프로그레스 바
-        self.mini_progress = ctk.CTkProgressBar(self.mini_card, height=5, corner_radius=2)
-        self.mini_progress.pack(fill="x", padx=12, pady=(2, 2))
-        self.mini_progress.set(0)
+        self.lbl_badge = QLabel("TARGET")
+        self.lbl_badge.setObjectName("HeaderBadge")
+        header_layout.addWidget(self.lbl_badge)
 
-        # 상태 안내 레이블
-        mini_footer = ctk.CTkFrame(self.mini_card, fg_color="transparent")
-        mini_footer.pack(fill="x", padx=12, pady=(0, 4))
+        self.btn_toggle_expand = QPushButton("관리/추가")
+        self.btn_toggle_expand.setFixedWidth(70)
+        self.btn_toggle_expand.clicked.connect(self._toggle_expand)
+        header_layout.addWidget(self.btn_toggle_expand)
 
-        self.lbl_status = ctk.CTkLabel(
-            mini_footer,
-            text="감지 중...",
-            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
-            text_color="#94A3B8"
-        )
-        self.lbl_status.pack(side="left")
+        mini_layout.addLayout(header_layout)
 
-        # 2. 확장 관리 레이아웃 (여백 최소화 밀착 설계)
-        self.expand_frame = ctk.CTkFrame(self, fg_color="#0F172A", corner_radius=0)
-        
-        list_header = ctk.CTkFrame(self.expand_frame, fg_color="transparent")
-        list_header.pack(fill="x", padx=10, pady=(4, 2))
+        # 2) 디지털 타이머 디스플레이 + 옆에 초기화 버튼 배치 (로딩바 바로 위)
+        timer_row_layout = QHBoxLayout()
+        timer_row_layout.setContentsMargins(0, 0, 0, 0)
+        timer_row_layout.setSpacing(8)
 
-        lbl_list_title = ctk.CTkLabel(
-            list_header, 
-            text="전체 루틴 목록", 
-            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold")
-        )
-        lbl_list_title.pack(side="left")
+        timer_row_layout.addStretch()
 
-        btn_add = ctk.CTkButton(
-            list_header,
-            text="➕ 스마트 루틴 추가",
-            width=110,
-            height=22,
-            fg_color="#2563EB",
-            hover_color="#1D4ED8",
-            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
-            command=self._open_add_dialog
-        )
-        btn_add.pack(side="right")
+        self.lbl_timer_display = QLabel("00:00 / 00:00")
+        self.lbl_timer_display.setObjectName("TimerDisplay")
+        self.lbl_timer_display.setAlignment(Qt.AlignCenter)
+        timer_row_layout.addWidget(self.lbl_timer_display)
 
-        self.scrollable_frame = ctk.CTkScrollableFrame(self.expand_frame, fg_color="transparent")
-        self.scrollable_frame.pack(fill="both", expand=True, padx=8, pady=(0, 4))
+        # 시계 UI 기준 시간 보여주는 UI 바로 옆, 로딩바 위 초기화 버튼
+        self.btn_reset_current = QPushButton("초기화")
+        self.btn_reset_current.setObjectName("ResetButton")
+        self.btn_reset_current.setFixedSize(48, 22)
+        self.btn_reset_current.clicked.connect(self._reset_current_routine)
+        timer_row_layout.addWidget(self.btn_reset_current)
 
-        self.routine_cards = []
+        timer_row_layout.addStretch()
+
+        mini_layout.addLayout(timer_row_layout)
+
+        # 3) 프로그레스 바 (로딩바)
+        self.mini_progress = QProgressBar()
+        self.mini_progress.setFixedHeight(5)
+        self.mini_progress.setTextVisible(False)
+        mini_layout.addWidget(self.mini_progress)
+
+        # 4) 상태 안내 레이블
+        footer_layout = QHBoxLayout()
+        footer_layout.setContentsMargins(0, 2, 0, 0)
+
+        self.lbl_status = QLabel("감지 중...")
+        self.lbl_status.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8;")
+        footer_layout.addWidget(self.lbl_status)
+        footer_layout.addStretch()
+
+        mini_layout.addLayout(footer_layout)
+
+        self.main_layout.addWidget(self.mini_card)
+
+        # 2. 확장 목록 레이아웃
+        self.expand_frame = QFrame()
+        self.expand_frame.setStyleSheet("background-color: #0F172A;")
+        expand_layout = QVBoxLayout(self.expand_frame)
+        expand_layout.setContentsMargins(10, 4, 10, 6)
+        expand_layout.setSpacing(4)
+
+        list_header = QHBoxLayout()
+        lbl_list_title = QLabel("전체 루틴 목록")
+        lbl_list_title.setStyleSheet("font-size: 12px; font-weight: 700;")
+        list_header.addWidget(lbl_list_title)
+
+        list_header.addStretch()
+
+        btn_add = QPushButton("스마트 루틴 추가")
+        btn_add.setObjectName("PrimaryButton")
+        btn_add.clicked.connect(self._open_add_dialog)
+        list_header.addWidget(btn_add)
+
+        expand_layout.addLayout(list_header)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_content = QWidget()
+        self.scroll_layout = QVBoxLayout(self.scroll_content)
+        self.scroll_layout.setContentsMargins(0, 0, 0, 0)
+        self.scroll_layout.setSpacing(4)
+        self.scroll_area.setWidget(self.scroll_content)
+
+        expand_layout.addWidget(self.scroll_area)
+        self.expand_frame.setVisible(False)
+
+        self.main_layout.addWidget(self.expand_frame)
+
         self._refresh_routine_dropdown()
         self._build_routine_list()
 
     def _refresh_routine_dropdown(self):
+        self.combo_routines.blockSignals(True)
+        self.combo_routines.clear()
+
         if not self.routines:
-            self.option_routines.configure(values=["루틴 없음"])
-            self.option_routines.set("루틴 없음")
+            self.combo_routines.addItem("루틴 없음")
             self.current_routine_id = None
-            return
-
-        names = [r.name for r in self.routines]
-        self.option_routines.configure(values=names)
-
-        current_item = self._get_current_routine()
-        if current_item:
-            self.option_routines.set(current_item.name)
         else:
-            self.current_routine_id = self.routines[0].id
-            self.option_routines.set(self.routines[0].name)
+            names = [r.name for r in self.routines]
+            self.combo_routines.addItems(names)
+            curr_item = self._get_current_routine()
+            if curr_item:
+                self.combo_routines.setCurrentText(curr_item.name)
+            else:
+                self.current_routine_id = self.routines[0].id
+                self.combo_routines.setCurrentText(self.routines[0].name)
+
+        self.combo_routines.blockSignals(False)
 
     def _on_routine_selected(self, selected_name: str):
         for r in self.routines:
@@ -164,57 +185,70 @@ class MicroRoutineApp(ctk.CTk):
     def _toggle_expand(self):
         self.is_expanded = not self.is_expanded
         if self.is_expanded:
-            self.geometry("380x480")
-            self.mini_card.pack_configure(fill="x", expand=False)
-            self.expand_frame.pack(fill="both", expand=True, pady=(0, 0))
-            self.btn_toggle_expand.configure(text="▲ 타이머 모드")
+            self.setFixedSize(380, 480)
+            self.expand_frame.setVisible(True)
+            self.btn_toggle_expand.setText("▲ 타이머 모드")
         else:
-            self.expand_frame.pack_forget()
-            self.geometry("380x110")
-            self.mini_card.pack_configure(fill="both", expand=True)
-            self.btn_toggle_expand.configure(text="⚙️ 관리/추가")
+            self.expand_frame.setVisible(False)
+            self.setFixedSize(380, 110)
+            self.btn_toggle_expand.setText("관리/추가")
 
     def _build_routine_list(self):
-        for widget in self.scrollable_frame.winfo_children():
-            widget.destroy()
-        self.routine_cards.clear()
+        while self.scroll_layout.count():
+            child = self.scroll_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
 
         for item in self.routines:
-            card = ctk.CTkFrame(self.scrollable_frame, fg_color="#1E293B", corner_radius=8)
-            card.pack(fill="x", pady=3)
+            card = QFrame()
+            card.setObjectName("RoutineCard")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(8, 6, 8, 6)
+            card_layout.setSpacing(2)
 
-            top_row = ctk.CTkFrame(card, fg_color="transparent")
-            top_row.pack(fill="x", padx=8, pady=(6, 2))
+            top_row = QHBoxLayout()
+            name_lbl = QLabel(item.name)
+            name_lbl.setStyleSheet("font-size: 12px; font-weight: 700;")
+            top_row.addWidget(name_lbl)
 
-            name_lbl = ctk.CTkLabel(
-                top_row, 
-                text=item.name, 
-                font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold")
-            )
-            name_lbl.pack(side="left")
+            top_row.addStretch()
 
-            del_btn = ctk.CTkButton(
-                top_row,
-                text="삭제",
-                width=38,
-                height=18,
-                fg_color="#334155",
-                hover_color="#DC2626",
-                font=ctk.CTkFont(family="Malgun Gothic", size=10),
-                command=lambda r=item: self._delete_routine(r)
-            )
-            del_btn.pack(side="right")
+            reset_btn = QPushButton("초기화")
+            reset_btn.setObjectName("ResetButton")
+            reset_btn.setFixedSize(45, 20)
+            reset_btn.clicked.connect(lambda _, r=item: self._reset_routine(r))
+            top_row.addWidget(reset_btn)
 
-            sub_lbl = ctk.CTkLabel(
-                card,
-                text=f"대상: {item.target} | {format_time(item.elapsed_seconds)} / {format_time(item.goal_seconds)}",
-                font=ctk.CTkFont(family="Consolas", size=11),
-                text_color="#94A3B8"
-            )
-            sub_lbl.pack(anchor="w", padx=8, pady=(0, 5))
+            del_btn = QPushButton("삭제")
+            del_btn.setObjectName("DangerButton")
+            del_btn.setFixedSize(38, 20)
+            del_btn.clicked.connect(lambda _, r=item: self._delete_routine(r))
+            top_row.addWidget(del_btn)
+
+            card_layout.addLayout(top_row)
+
+            sub_lbl = QLabel(f"대상: {item.target} | {format_time(item.elapsed_seconds)} / {format_time(item.goal_seconds)}")
+            sub_lbl.setStyleSheet("font-family: Consolas; font-size: 11px; color: #94A3B8;")
+            card_layout.addWidget(sub_lbl)
+
+            self.scroll_layout.addWidget(card)
+
+        self.scroll_layout.addStretch()
+
+    def _reset_current_routine(self):
+        curr = self._get_current_routine()
+        if curr:
+            self._reset_routine(curr)
+
+    def _reset_routine(self, item: RoutineItem):
+        item.elapsed_seconds = 0
+        self.config_manager.save_routines(self.routines)
+        self._update_mini_card()
+        self._build_routine_list()
 
     def _open_add_dialog(self):
-        RoutineAddDialog(self, on_save_callback=self._add_routine)
+        dialog = RoutineAddDialog(self, on_save_callback=self._add_routine)
+        dialog.exec()
 
     def _add_routine(self, new_item: RoutineItem):
         self.routines.append(new_item)
@@ -234,25 +268,25 @@ class MicroRoutineApp(ctk.CTk):
     def _update_mini_card(self):
         curr_item = self._get_current_routine()
         if not curr_item:
-            self.lbl_timer_display.configure(text="00:00 / 00:00")
-            self.lbl_status.configure(text="⚙️ 관리/추가 버튼으로 루틴을 등록하세요")
-            self.mini_progress.set(0)
+            self.lbl_timer_display.setText("00:00 / 00:00")
+            self.lbl_status.setText("관리/추가 버튼으로 루틴을 등록하세요")
+            self.lbl_status.setStyleSheet("color: #94A3B8;")
+            self.mini_progress.setValue(0)
             return
 
-        self.lbl_timer_display.configure(
-            text=f"{format_time(curr_item.elapsed_seconds)} / {format_time(curr_item.goal_seconds)}"
+        self.lbl_timer_display.setText(
+            f"{format_time(curr_item.elapsed_seconds)} / {format_time(curr_item.goal_seconds)}"
         )
-        self.mini_progress.set(curr_item.progress_ratio)
+        self.mini_progress.setValue(int(curr_item.progress_ratio * 100))
         
-        badge_text = "목표 달성" if curr_item.type == "TARGET" else "시간 제한"
-        badge_color = "#3B82F6" if curr_item.type == "TARGET" else "#EF4444"
-        self.lbl_badge.configure(text=f" {badge_text} ", fg_color=badge_color)
+        badge_text = " TARGET " if curr_item.type == "TARGET" else " LIMIT "
+        badge_style = "background-color: #2563EB; color: #FFFFFF; font-size: 11px; font-weight: 600; border-radius: 4px; padding: 2px 4px;" if curr_item.type == "TARGET" else "background-color: #EF4444; color: #FFFFFF; font-size: 11px; font-weight: 600; border-radius: 4px; padding: 2px 4px;"
+        self.lbl_badge.setText(badge_text)
+        self.lbl_badge.setStyleSheet(badge_style)
 
-    def _update_loop(self):
-        info = self.tracker.get_active_window_info()
+    def _on_window_info_updated(self, info: dict):
         curr_proc = info.get("process_name", "")
         idle_secs = info.get("idle_seconds", 0.0)
-
         is_idle_over_10s = (idle_secs >= 10.0)
 
         for item in self.routines:
@@ -270,22 +304,23 @@ class MicroRoutineApp(ctk.CTk):
             is_matched = (curr_proc.lower() == curr_item.target.lower()) if curr_proc else False
             
             if curr_item.is_goal_reached:
-                status_txt = "🎉 목표 달성!" if curr_item.type == "TARGET" else "⚠️ 시간 초과!"
+                status_txt = "목표 달성 완료" if curr_item.type == "TARGET" else "시간 초과 경고"
                 status_clr = "#10B981" if curr_item.type == "TARGET" else "#EF4444"
             elif is_matched and is_idle_over_10s:
-                status_txt = f"⏸️ 유휴 감지 ({int(idle_secs)}초 미입력)"
+                status_txt = f"유휴 감지 ({int(idle_secs)}초 미입력 일시정지)"
                 status_clr = "#F59E0B"
             elif is_matched:
-                status_txt = "🔥 집계 중..."
+                status_txt = "작업 진행 중 (집계 중)"
                 status_clr = "#3B82F6"
             else:
-                status_txt = f"대기 중 (현재: {curr_proc[:15] if curr_proc else '없음'})"
+                proc_display = curr_proc[:15] if curr_proc else "없음"
+                status_txt = f"대기 중 (현재: {proc_display})"
                 status_clr = "#94A3B8"
 
-            self.lbl_status.configure(text=status_txt, text_color=status_clr)
+            self.lbl_status.setText(status_txt)
+            self.lbl_status.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {status_clr};")
 
-        self.after(1000, self._update_loop)
-
-    def on_closing(self):
+    def closeEvent(self, event):
+        self.worker.stop()
         self.config_manager.save_routines(self.routines)
-        self.destroy()
+        event.accept()
