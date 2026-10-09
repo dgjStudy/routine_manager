@@ -1,5 +1,7 @@
+import os
 from typing import List, Optional
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QProgressBar, QFrame, QScrollArea
@@ -8,7 +10,7 @@ from PySide6.QtWidgets import (
 from core.models import RoutineItem
 from core.config import ConfigManager
 from core.tracker import TrackerWorkerThread
-from core.utils import format_time
+from core.utils import format_time, get_resource_path
 from ui.styles import DARK_QSS
 from ui.dialogs import RoutineAddDialog
 
@@ -22,6 +24,10 @@ class MicroRoutineApp(QWidget):
         self.setFixedSize(380, 110)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
         self.setStyleSheet(DARK_QSS)
+
+        icon_path = get_resource_path(os.path.join("resources", "icons", "timer_logo.svg"))
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
 
         self.is_expanded = False
         self.config_manager = ConfigManager("config.json")
@@ -52,18 +58,20 @@ class MicroRoutineApp(QWidget):
         header_layout.setSpacing(6)
 
         self.combo_routines = QComboBox()
-        self.combo_routines.setFixedWidth(200)  # 초기화 버튼 이동으로 너비 여유 확보
+        self.combo_routines.setFixedWidth(175)
         self.combo_routines.currentTextChanged.connect(self._on_routine_selected)
         header_layout.addWidget(self.combo_routines)
 
         header_layout.addStretch()
 
-        self.lbl_badge = QLabel("TARGET")
-        self.lbl_badge.setObjectName("HeaderBadge")
+        self.lbl_badge = QLabel("루틴 관리/추가")
+        self.lbl_badge.setObjectName("HeaderManageText")
         header_layout.addWidget(self.lbl_badge)
 
-        self.btn_toggle_expand = QPushButton("관리/추가")
-        self.btn_toggle_expand.setFixedWidth(70)
+        self.btn_toggle_expand = QPushButton("⚙")
+        self.btn_toggle_expand.setObjectName("IconToggleButton")
+        self.btn_toggle_expand.setFixedSize(28, 26)
+        self.btn_toggle_expand.setToolTip("루틴 관리 및 추가 열기")
         self.btn_toggle_expand.clicked.connect(self._toggle_expand)
         header_layout.addWidget(self.btn_toggle_expand)
 
@@ -103,7 +111,7 @@ class MicroRoutineApp(QWidget):
         footer_layout.setContentsMargins(0, 2, 0, 0)
 
         self.lbl_status = QLabel("감지 중...")
-        self.lbl_status.setStyleSheet("font-size: 11px; font-weight: 600; color: #94A3B8;")
+        self.lbl_status.setStyleSheet("font-size: 11px; font-weight: 600; color: #9CA3AF;")
         footer_layout.addWidget(self.lbl_status)
         footer_layout.addStretch()
 
@@ -113,7 +121,7 @@ class MicroRoutineApp(QWidget):
 
         # 2. 확장 목록 레이아웃
         self.expand_frame = QFrame()
-        self.expand_frame.setStyleSheet("background-color: #0F172A;")
+        self.expand_frame.setStyleSheet("background-color: #20232A;")
         expand_layout = QVBoxLayout(self.expand_frame)
         expand_layout.setContentsMargins(10, 4, 10, 6)
         expand_layout.setSpacing(4)
@@ -187,11 +195,15 @@ class MicroRoutineApp(QWidget):
         if self.is_expanded:
             self.setFixedSize(380, 480)
             self.expand_frame.setVisible(True)
-            self.btn_toggle_expand.setText("▲ 타이머 모드")
+            self.lbl_badge.setText("타이머 모드")
+            self.btn_toggle_expand.setText("⏱")
+            self.btn_toggle_expand.setToolTip("타이머 모드로 복귀")
         else:
             self.expand_frame.setVisible(False)
             self.setFixedSize(380, 110)
-            self.btn_toggle_expand.setText("관리/추가")
+            self.lbl_badge.setText("루틴 관리/추가")
+            self.btn_toggle_expand.setText("⚙")
+            self.btn_toggle_expand.setToolTip("루틴 관리 및 추가 열기")
 
     def _build_routine_list(self):
         while self.scroll_layout.count():
@@ -228,7 +240,7 @@ class MicroRoutineApp(QWidget):
             card_layout.addLayout(top_row)
 
             sub_lbl = QLabel(f"대상: {item.target} | {format_time(item.elapsed_seconds)} / {format_time(item.goal_seconds)}")
-            sub_lbl.setStyleSheet("font-family: Consolas; font-size: 11px; color: #94A3B8;")
+            sub_lbl.setStyleSheet("font-family: Consolas; font-size: 11px; color: #9CA3AF;")
             card_layout.addWidget(sub_lbl)
 
             self.scroll_layout.addWidget(card)
@@ -270,7 +282,7 @@ class MicroRoutineApp(QWidget):
         if not curr_item:
             self.lbl_timer_display.setText("00:00 / 00:00")
             self.lbl_status.setText("관리/추가 버튼으로 루틴을 등록하세요")
-            self.lbl_status.setStyleSheet("color: #94A3B8;")
+            self.lbl_status.setStyleSheet("color: #9CA3AF;")
             self.mini_progress.setValue(0)
             return
 
@@ -278,11 +290,6 @@ class MicroRoutineApp(QWidget):
             f"{format_time(curr_item.elapsed_seconds)} / {format_time(curr_item.goal_seconds)}"
         )
         self.mini_progress.setValue(int(curr_item.progress_ratio * 100))
-        
-        badge_text = " TARGET " if curr_item.type == "TARGET" else " LIMIT "
-        badge_style = "background-color: #2563EB; color: #FFFFFF; font-size: 11px; font-weight: 600; border-radius: 4px; padding: 2px 4px;" if curr_item.type == "TARGET" else "background-color: #EF4444; color: #FFFFFF; font-size: 11px; font-weight: 600; border-radius: 4px; padding: 2px 4px;"
-        self.lbl_badge.setText(badge_text)
-        self.lbl_badge.setStyleSheet(badge_style)
 
     def _on_window_info_updated(self, info: dict):
         curr_proc = info.get("process_name", "")
@@ -315,7 +322,7 @@ class MicroRoutineApp(QWidget):
             else:
                 proc_display = curr_proc[:15] if curr_proc else "없음"
                 status_txt = f"대기 중 (현재: {proc_display})"
-                status_clr = "#94A3B8"
+                status_clr = "#9CA3AF"
 
             self.lbl_status.setText(status_txt)
             self.lbl_status.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {status_clr};")

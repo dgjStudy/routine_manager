@@ -1,3 +1,4 @@
+import sys
 import os
 import psutil
 from typing import List
@@ -5,6 +6,14 @@ from typing import List
 if os.name == "nt":
     import win32gui
     import win32process
+
+
+def get_resource_path(relative_path: str) -> str:
+    """PyInstaller 번들 실행 환경(_MEIPASS) 및 일반 개발 환경 모두 호환되는 리소스 절대 경로 반환"""
+    if hasattr(sys, "_MEIPASS"):
+        return os.path.join(sys._MEIPASS, relative_path)
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, relative_path)
 
 
 def format_time(seconds: int) -> str:

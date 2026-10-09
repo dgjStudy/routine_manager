@@ -2,6 +2,7 @@ import os
 import time
 import psutil
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QFrame, QScrollArea, QWidget
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from core.models import RoutineItem
 from core.tracker import ProcessWindowTracker
-from core.utils import get_running_windows_processes
+from core.utils import get_running_windows_processes, get_resource_path
 
 
 class RoutineAddDialog(QDialog):
@@ -24,6 +25,10 @@ class RoutineAddDialog(QDialog):
         self.setWindowTitle("새 루틴 추가")
         self.setFixedSize(450, 600)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
+
+        icon_path = get_resource_path(os.path.join("resources", "icons", "timer_logo.svg"))
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
 
         self.pick_timer = QTimer(self)
         self.pick_timer.setInterval(200)
@@ -48,7 +53,7 @@ class RoutineAddDialog(QDialog):
         detect_layout.setSpacing(8)
 
         info_lbl = QLabel("실행 중인 프로그램을 선택하거나 감지 버튼을 누르세요.")
-        info_lbl.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        info_lbl.setStyleSheet("font-size: 11px; color: #9CA3AF;")
         detect_layout.addWidget(info_lbl)
 
         running_apps = get_running_windows_processes()

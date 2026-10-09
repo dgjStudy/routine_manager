@@ -1,16 +1,31 @@
+import os
 import sys
+import ctypes
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 from ui.timer_widget import MicroRoutineApp
+from core.utils import get_resource_path
 
 def main():
-    # 고해상도 모니터 High DPI 스케일링 깨짐 방지 정책 설정
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("routine_manager.timer.app")
+    except Exception:
+        pass
+
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     
     app = QApplication(sys.argv)
+    
+    icon_path = get_resource_path(os.path.join("resources", "icons", "timer_logo.svg"))
+    if os.path.exists(icon_path):
+        app.setWindowIcon(QIcon(icon_path))
+        
     timer_app = MicroRoutineApp()
+    if os.path.exists(icon_path):
+        timer_app.setWindowIcon(QIcon(icon_path))
     timer_app.show()
     sys.exit(app.exec())
 
