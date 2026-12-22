@@ -1,6 +1,6 @@
 import os
 from typing import List, Optional
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
@@ -28,6 +28,9 @@ class MicroRoutineApp(QWidget):
         icon_path = get_resource_path(os.path.join("resources", "icons", "timer_logo.svg"))
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
+
+        self.icon_settings = QIcon(get_resource_path(os.path.join("resources", "icons", "settings.svg")))
+        self.icon_timer = QIcon(get_resource_path(os.path.join("resources", "icons", "timer.svg")))
 
         self.is_expanded = False
         self.config_manager = ConfigManager("config.json")
@@ -68,8 +71,10 @@ class MicroRoutineApp(QWidget):
         self.lbl_badge.setObjectName("HeaderManageText")
         header_layout.addWidget(self.lbl_badge)
 
-        self.btn_toggle_expand = QPushButton("⚙")
+        self.btn_toggle_expand = QPushButton()
         self.btn_toggle_expand.setObjectName("IconToggleButton")
+        self.btn_toggle_expand.setIcon(self.icon_settings)
+        self.btn_toggle_expand.setIconSize(QSize(16, 16))
         self.btn_toggle_expand.setFixedSize(28, 26)
         self.btn_toggle_expand.setToolTip("루틴 관리 및 추가 열기")
         self.btn_toggle_expand.clicked.connect(self._toggle_expand)
@@ -196,13 +201,13 @@ class MicroRoutineApp(QWidget):
             self.setFixedSize(380, 480)
             self.expand_frame.setVisible(True)
             self.lbl_badge.setText("타이머 모드")
-            self.btn_toggle_expand.setText("⏱")
+            self.btn_toggle_expand.setIcon(self.icon_timer)
             self.btn_toggle_expand.setToolTip("타이머 모드로 복귀")
         else:
             self.expand_frame.setVisible(False)
             self.setFixedSize(380, 110)
             self.lbl_badge.setText("루틴 관리/추가")
-            self.btn_toggle_expand.setText("⚙")
+            self.btn_toggle_expand.setIcon(self.icon_settings)
             self.btn_toggle_expand.setToolTip("루틴 관리 및 추가 열기")
 
     def _build_routine_list(self):
